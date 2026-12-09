@@ -1,4 +1,10 @@
 ---
+- name: Get docker group info using getent.
+  ansible.builtin.getent:
+    database: group
+    key: docker
+    split: ':'
+
 - name: Deploy vmagent to docker container
   when: not vmagent_swarm_cluster or vm_swarm_manager is undefined
   block:
@@ -105,11 +111,9 @@
             extra_hosts: "{{ vmagent_extra_hosts }}"
             user: "{{ vmagent_uid }}:{{ vmagent_gid }}"
             group_add:
-              - "{{ vmagent_docker_group_id }}"
-        networks:
-          default:
-            external: true
-            name: "{{ vmagent_docker_network_name }}"
+              - "{{ ansible_facts.getent_group['docker'][1] }}"
+            networks: "{{ vmagent_swarm_network_attachments | default(vmagent_swarm_networks.keys()) }}"
+        networks: "{{ vmagent_swarm_networks }}"
 
 - name: Deploy vmagent to docker swarm
   delegate_to: "{{ vm_swarm_manager | default(omit) }}"
@@ -129,7 +133,7 @@
         executable: pip3
       when:
         - ansible_facts['distribution'] | lower == "ubuntu"
-        - ansible_facts['distribution_major_version'] | int != 24
+        - ansible_facts['distribution_major_version'] | int < 24
 
     - name: Install jsondiff from pip
       ansible.builtin.pip:
@@ -138,7 +142,7 @@
         executable: pip3
       when:
         - ansible_facts['distribution'] | lower == "ubuntu"
-        - ansible_facts['distribution_major_version'] | int != 24
+        - ansible_facts['distribution_major_version'] | int < 24
 
     - name: Ensure jsondiff
       ansible.builtin.package:
@@ -146,7 +150,7 @@
         state: present
       when:
         - ansible_facts['distribution'] | lower == "ubuntu"
-        - ansible_facts['distribution_major_version'] | int == 24
+        - ansible_facts['distribution_major_version'] | int >= 24
 
     - name: Check if config-file has changes
       community.docker.docker_config:
@@ -227,8 +231,8 @@
 
     - name: Add docker group if missing
       ansible.builtin.command:
-        cmd: docker service update --group-add {{ vmagent_docker_group_id }} {{ vmagent_stack_name }}_vmagent
+        cmd: docker service update --group-add {{ ansible_facts.getent_group['docker'][1] }} {{ vmagent_stack_name }}_vmagent
       run_once: true
       when: >
-        vmagent_docker_group_id|string not in
+        ansible_facts.getent_group['docker'][1] | string not in
         (service_info.Spec.TaskTemplate.ContainerSpec.Groups | default([]) | map('string') | list)
